@@ -1,0 +1,45 @@
+# Main Configuration 
+configuration.php
+.env
+
+# FrontEnd Configuration 
+js/config.js
+applications/**/config.js
+
+# Credentials
+google-sheets-integration-credentials.json
+config/*
+
+# Symbolic links
+public/css/app
+public/js/app
+public/js/components
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies: installed with composer install (lib/) - never committed
+lib/vendor/*
+
+# Node
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

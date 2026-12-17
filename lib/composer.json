@@ -1,0 +1,11 @@
+{
+    "require": {
+        "php": ">=8.5.12",
+        "google/apiclient": "^2.0"
+    },
+    "config": {
+        "platform": {
+            "php": "8.5.12"
+        }
+    }
+}

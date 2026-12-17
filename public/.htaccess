@@ -1,0 +1,95 @@
+# Landing HTACCESS
+# http://beamusup.com/generate-htaccess/
+# Check syntax at: www.htaccesscheck.com/
+# http://htaccess.madewithlove.be/
+# https://regex101.com/
+
+# CORS is NOT set here. public/index.php answers it from the _CFG_ALLOWED_ORIGINS allowlist (a wildcard
+# origin set by Apache would override that allowlist), including the OPTIONS preflight.
+
+## File Re-Write ##
+
+RewriteEngine on
+
+# Basic Auth was removed on 2026-11-04. Protect a page in PHP, through its
+# route class in routes.php, never here: an .htaccess rule runs outside the
+# routing, matches file names rather than routes, and needs a password file
+# that does not exist in development.
+
+# Sends all requests except existing files and directories to index.php
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^.*$ index.php [L,QSA]
+
+# Prevent viewing of htaccess and other files
+<Files ~ "\.(htaccess|env|json|config.js|md|gitignore|gitattributes|lock|xml)$">
+    order allow,deny
+    deny from all
+</Files>
+
+# Only index.php may run as PHP; any other .php file in the web root is refused.
+<FilesMatch "\.php$">
+    Require all denied
+</FilesMatch>
+<Files "index.php">
+    Require all granted
+</Files>
+
+# Basic browser hardening. The order link carries a secret in ?pedido=, so keep it out of Referer.
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "same-origin"
+    Header always set X-Frame-Options "SAMEORIGIN"
+</IfModule>
+
+# Prevent directory listings
+Options All -Indexes
+IndexIgnore *
+
+# --------------------
+# General syntax rules
+# Look at: https://www.addedbytes.com/articles/for-beginners/url-rewriting-for-beginners/
+# --------------------
+# ^ (start of string, or "negative" if at the start of a range)
+# $ (end of string)
+# ? (ungreedy modifier)
+# . (any character)
+# * (zero of more of the preceding)
+# + (one or more of the preceding)
+# {} (minimum to maximum quantifier)
+# ! (at start of string means "negative pattern")
+# [] (match any of contents)
+# - (range if used between square brackets)
+# () (group, backreferenced group) - You can then reference it with $1, $2, etc
+# | (alternative, or)
+# \ (the escape character itself)
+# [NC]  - Case insensitive
+# [L]  - Stop processing after this directive
+
+## EXPIRES CACHING ##
+<IfModule mod_expires.c>
+ExpiresActive On
+ExpiresByType image/jpg "access 1 year"
+ExpiresByType image/jpeg "access 1 year"
+ExpiresByType image/gif "access 1 year"
+ExpiresByType image/png "access 1 year"
+ExpiresByType text/html "access 1 month"
+ExpiresByType application/pdf "access 1 month"
+ExpiresByType application/x-shockwave-flash "access 1 month"
+ExpiresByType image/x-icon "access 1 year"
+ExpiresDefault "access 1 month"
+</IfModule>
+## ExpiresByType text/css "access 1 month" - Not this one
+## ExpiresByType text/x-javascript "access 1 month" - Not this one
+## EXPIRES CACHING ##
+
+# 1 Month for most static assets
+<filesMatch ".(pdf|jpg|jpeg|png|gif|svg|webp|bmp|tiff|tif|ico|mp3|wav|aac|flac|m4a|oga|ogg|mid|midi|mp4|avi|mov|mkv|flv|m4v|webm|woff|woff2|ttf|otf|eot|pfa|pfb)$">
+    Header set Cache-Control "max-age=2592000, public"
+</filesMatch>
+
+# 1 Month for most static assets
+#<filesMatch ".(css|less|scss|sass|styl)$">
+#    Header set Cache-Control "max-age=2592000, public"
+#</filesMatch>
+

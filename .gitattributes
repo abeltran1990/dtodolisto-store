@@ -1,0 +1,43 @@
+# Line endings: LF in the repository and in every checkout, whatever the
+# machine's core.autocrlf says. The code runs on Linux, and the shared modules
+# (modules/SHARED.md) are compared across projects. Same file in
+# debrain-spaces, debrain-shorturl and debrain-media.
+* text=auto eol=lf
+
+# Source and config: always text, so a stray control byte cannot make git
+# treat one as binary and skip it (modules/router/router.php before 3.3.1).
+*.php    text eol=lf
+*.js     text eol=lf
+*.mjs    text eol=lf
+*.ts     text eol=lf
+*.vue    text eol=lf
+*.css    text eol=lf
+*.html   text eol=lf
+*.svg    text eol=lf
+*.md     text eol=lf
+*.json   text eol=lf
+*.sql    text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+.htaccess*  text eol=lf
+.gitattributes text eol=lf
+.gitignore  text eol=lf
+
+# Windows scripts need CRLF to run.
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# Binary: never converted, never diffed as text.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.eot  binary
+*.ttf  binary
+*.otf  binary
+*.woff binary
+*.woff2 binary
+*.pdf  binary
+*.zip  binary

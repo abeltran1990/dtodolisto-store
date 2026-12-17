@@ -1,0 +1,22 @@
+/*
+
+D"ebrain highlight.js style (c) Andres Beltran
+
+*/
+
+.hljs {
+  background: #f0f0f0;
+  font-family: SFMono-Regular,Consolas,Liberation Mono,Menlo,monospace;
+  font-size: 14px;
+  text-align: left;
+  direction: ltr;
+  margin-bottom: 1em;
+  border: 1px solid;
+  border-color: #ddd #ddd #ccc;
+  border-radius: 6px;
+  padding: 20px;
+}
+
+.hljs-attr, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-selector-pseudo, .hljs-title {
+  font-weight: 700;
+}

@@ -1,0 +1,10 @@
+# Main Configuration 
+configuration.php
+configuration-template.php
+
+# FrontEnd Configuration 
+js/config.js
+
+# GIT and 3rd Party Directories
+.git/
+lib/
