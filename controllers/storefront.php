@@ -1096,7 +1096,16 @@ class StorefrontController {
         return $best;
     }
 
-    /** Active products. With a store: sold there (row exists), available now, store price and options. */
+    /** In stock in a store: the store has the product (a row), its availability switch is on, and when stock is counted it is above zero. */
+    private static function inStock(?array $row): bool
+    {
+        if ($row === null || (int) ($row['spr_IsAvailable'] ?? 1) !== 1) {
+            return false;
+        }
+        return (int) ($row['spr_IsInventoryTracked'] ?? 0) !== 1 || (int) ($row['spr_StockQuantity'] ?? 0) > 0;
+    }
+
+    /** Active products. With a store: sellable there (row exists and spr_IsSellable), in stock now, store price and options. */
     private static function products(DtlSql $db, ?array $store, DateTimeImmutable $now, array $paths, array $promos): array {
         $rows = $db->all("SELECT p.*, (SELECT pi.pim_Url FROM web_product_images pi WHERE pi.pim_ProductID = p.prd_ID
             ORDER BY pi.pim_IsPrimary DESC, pi.pim_SortOrder, pi.pim_ID LIMIT 1) AS img_url
@@ -1144,18 +1153,18 @@ class StorefrontController {
         foreach ($rows as $r) {
             $pid = (int) $r['prd_ID'];
             $spr = $sprs[$pid] ?? null;
-            // The store row means "this store has the product"; spr_IsSoldAlone = 0 keeps it out of the catalog (combos of the store can still use it).
-            $sold = $store ? $spr !== null && (int) ($spr['spr_IsSoldAlone'] ?? 1) === 1 : null;
+            // Two separate facts per store. The row = the product exists here (its stock is counted). spr_IsSellable = it can be sold on its own.
+            // A product that is not sellable stays out of the catalog, but the combos of the store can still use it.
+            $sold = $store ? $spr !== null && (int) ($spr['spr_IsSellable'] ?? 1) === 1 : null;
 
             $from = self::parse($r['prd_DateAvailableFrom']);
             $until = self::parse($r['prd_DateAvailableUntil']);
             $inWindow = ($from === null || $now >= $from) && ($until === null || $now <= $until);
-            $available = $inWindow && ($store ? ($sold && (int) ($spr['spr_IsAvailable'] ?? 1) === 1) : true);
+            $available = $inWindow && ($store ? ($sold && self::inStock($spr)) : true);
             if ($store && $available && ($r['prd_ProductType'] ?? '') === 'combo') {
-                // A combo needs each fixed item in this store and in stock, whether or not that item is sold on its own here.
+                // A combo is offered only while each fixed item exists in this store and is in stock, whether or not that item is sellable on its own.
                 foreach ($comps[$pid] ?? [] as $c) {
-                    $cs = $sprs[$c['productId']] ?? null;
-                    if ($cs === null || (int) ($cs['spr_IsAvailable'] ?? 1) !== 1) {
+                    if (!self::inStock($sprs[$c['productId']] ?? null)) {
                         $available = false;
                     }
                 }
@@ -1172,8 +1181,22 @@ class StorefrontController {
             }
             $primary = $catPaths[0] ?? '';
 
+            // A combo asks for its own groups first, then for the groups of its fixed main products (e.g. the condiments of the hot dog).
+            // A group already present is not asked twice, and the choice is made once per combo, whatever the quantity of the main product.
+            $groupRows = $groups[$pid] ?? [];
+            if (($r['prd_ProductType'] ?? '') === 'combo') {
+                $have = array_map(fn($g) => (int) $g['opg_ID'], $groupRows);
+                foreach ($comps[$pid] ?? [] as $c) {
+                    foreach ($groups[$c['productId']] ?? [] as $g) {
+                        if (!in_array((int) $g['opg_ID'], $have, true)) {
+                            $have[] = (int) $g['opg_ID'];
+                            $groupRows[] = $g;
+                        }
+                    }
+                }
+            }
             $groupsOut = [];
-            foreach ($groups[$pid] ?? [] as $g) {
+            foreach ($groupRows as $g) {
                 $gid = (int) $g['opg_ID'];
                 $optsOut = [];
                 foreach ($opts[$gid] ?? [] as $o) {
@@ -1187,7 +1210,7 @@ class StorefrontController {
                         // An option that stands for a catalog product (a combo's drink) also needs that product sold, and in stock, in this store.
                         'offered' => $store ? $so !== null && ($o['opt_LinkedProductID'] === null || isset($sprs[(int) $o['opt_LinkedProductID']])) : true,
                         'available' => $store ? ($so !== null && (int) ($so['sop_IsAvailable'] ?? 1) === 1
-                            && ($o['opt_LinkedProductID'] === null || (int) ($sprs[(int) $o['opt_LinkedProductID']]['spr_IsAvailable'] ?? 1) === 1)) : true,
+                            && ($o['opt_LinkedProductID'] === null || self::inStock($sprs[(int) $o['opt_LinkedProductID']] ?? null))) : true,
                     ];
                 }
                 $groupsOut[] = [

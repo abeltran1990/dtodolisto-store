@@ -259,7 +259,7 @@ class CmsReadController extends CmsBase
             $st = [];
             foreach ($storeIds as $s) {
                 $row = $spr[$s][$pid] ?? null;
-                $st[(string) $s] = ['active' => $row !== null, 'alone' => $row === null || (int) ($row['spr_IsSoldAlone'] ?? 1) === 1];
+                $st[(string) $s] = ['active' => $row !== null, 'sellable' => $row === null || (int) ($row['spr_IsSellable'] ?? 1) === 1];
                 if ($row && $row['spr_PriceOverride'] !== null) {
                     $st[(string) $s]['price'] = (float) $row['spr_PriceOverride'];
                 }

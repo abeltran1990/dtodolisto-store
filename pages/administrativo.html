@@ -659,6 +659,23 @@ fieldset.ro select:disabled, fieldset.ro textarea:disabled { background: var(--g
   .nav__badge { position: static; }
   .side__foot { align-items: stretch; }
 }
+/* Catalog: full-height layout. The header, filters and footer stay visible; only the table rows scroll.
+   Below the minimum height (the table area keeps room for its header, footer and about 5 rows) the whole content scrolls instead. */
+.th-sort { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.th-sort:hover, .th-sort.is-on { color: var(--gris-oscuro); }
+.th-sort__ind { font-size: 10px; line-height: 1; opacity: .55; }
+.th-sort.is-on .th-sort__ind { opacity: 1; color: var(--azul); }
+.sort-sel { display: none; }
+@media (max-width: 759px) { .sort-sel { display: block; } .sort-sel select { width: 100%; } }
+.tbl-wrap--fill { display: flex; flex-direction: column; min-height: 0; }
+@media (min-width: 760px) { .tbl-scroll .tbl tbody .c-prod { min-width: 300px; } }
+.tbl-scroll { position: relative; overflow-x: auto; min-height: 0; } /* relative: the .sr labels inside the rows are absolutely positioned and must be clipped with the scroll area */
+.tbl-scroll thead th { position: sticky; top: 0; z-index: 2; box-shadow: 0 1px 0 var(--linea); }
+body.fill-view #view { height: calc(100dvh - var(--topbar-h, 61px) - var(--tab-h) - var(--safe-b, 0px)); min-height: var(--fill-min, 0px); padding-bottom: 16px; gap: 16px; }
+body.fill-view #view > :not(.tbl-wrap--fill) { flex: none; }
+body.fill-view .tbl-wrap--fill { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+body.fill-view .tbl-scroll { flex: 1 1 auto; overflow-y: auto; }
+@media (min-width: 1024px) { body.fill-view #view { height: calc(100dvh - var(--topbar-h, 69px)); padding-bottom: 24px; gap: 16px; } }
 body.is-auth { padding-left: 0 !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -747,7 +764,7 @@ let CATS = [], OPTS = {}, SUPPLIERS = [], P = [], STORES = [], DRIVERS = [], REA
 const fold = v => String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let BRANDS = [], RETIRED = []; // RETIRED: retired products (admins only), listed under Catálogo > Retirados
 let USERS = [], USER_STORES = [], userDraft = null; // Usuarios (admin): staff list, store list, and the form being edited ({ id } or { id: null })
-const S = { view: 'orders', store: '', live: true, col: 'new', sel: null, otab: 'det', cat: { q: '', c: '', b: '', st: 'all' }, range: 'hoy', storeDirty: false, authed: false, me: null };
+const S = { view: 'orders', store: '', live: true, col: 'new', sel: null, otab: 'det', cat: { q: '', c: '', b: '', st: 'all', sort: '' }, range: 'hoy', storeDirty: false, authed: false, me: null };
 const TINTS = [['', 'Automático'], ['t-amarillo', 'Amarillo'], ['t-naranja', 'Naranja'], ['t-azul', 'Azul'], ['t-gris', 'Gris']];
 const TINT_OF_SLUG = { combos: 't-naranja', snacks: 't-naranja', bebidas: 't-azul', hotdogs: 't-amarillo', pizzas: 't-naranja', sandwiches: 't-amarillo', cafe: 't-gris', abarrotes: 't-amarillo', frutas: 't-naranja', limpieza: 't-azul' };
 let draft = null; // product / promo / banner being edited
@@ -928,6 +945,12 @@ const mins = t => Math.max(0, Math.round((Date.now() - t) / 60000));
 const age = t => { const m = mins(t); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : `hace ${Math.floor(m / 60)} h ${m % 60} min`; };
 const catPath = p => { let list = CATS, out = []; p.cat.forEach(id => { const n = (list || []).find(x => x.id === id); if (n) { out.push(n.name); list = n.kids; } }); return out.join(' › '); };
 const groups = p => p.opts ? OPTS[p.opts] : [];
+// A combo also asks for the option groups of its main products (the storefront adds them after the combo's own choices).
+function inheritedNote(d) {
+  const own = new Set((d.groups || []).map(g => String(g.id))), seen = new Set(), rows = [];
+  (d.items || []).forEach(it => { const p = PBY(it.pid); if (!p) return; groups(p).forEach(g => { const k = String(g.id); if (own.has(k) || seen.has(k)) return; seen.add(k); rows.push(esc(g.name) + ' <small class="muted">(' + esc(p.name) + ')</small>'); }); });
+  return rows.length ? '<div class="note">' + ic('info') + '<span><b>Elecciones del producto principal.</b> Además de lo de arriba, el cliente también elegirá: ' + rows.join(', ') + '. Se heredan solas; para cambiarlas edita el producto principal.</span></div>' : '';
+}
 const stById = sid => STORES.find(s => s.id === sid);
 const DOW = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const MON = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -937,6 +960,7 @@ const sinceTxt = d => d === TODAY ? 'desde hoy' : d === YESTERDAY ? 'desde ayer'
 const storePrice = (p, sid = S.store) => (p.st[sid] && p.st[sid].price != null) ? p.st[sid].price : p.price;
 // "Vendido en esta tienda" (listing) vs "Disponible hoy" (daily sweep)
 const activeIn = (p, sid = S.store) => !(p.st[sid] && p.st[sid].active === false);
+const sellIn = (p, sid = S.store) => activeIn(p, sid) && !(p.st[sid] && p.st[sid].sellable === false); // exists in the store AND can be sold on its own
 const availIn = (p, sid = S.store) => !AVAIL[sid]['p:' + p.id];
 const optKey = (p, gid, oid) => `o:${p.id}.${gid}.${oid}`;
 function promoState(pr) { return TODAY < pr.from ? 'sched' : TODAY > pr.to ? 'ended' : 'active'; }
@@ -1175,32 +1199,52 @@ function refreshGuard() {
   const el = document.getElementById('pf-guard'); if (el) el.innerHTML = guardHtml(guard(draft));
   STORES.forEach(s => { const w = document.getElementById('ps-w-' + s.id); if (w) w.textContent = storeWarn(draft, s.id); });
 }
+// Catalog table sorting. S.cat.sort is '' (original order) or 'key:asc' / 'key:desc'. Empty values (e.g. no promotion) always go last.
+const CAT_SORTS = {
+  name: p => fold(p.name), sku: p => fold(p.id), id: p => p.dbId, base: p => p.price, store: p => storePrice(p),
+  promo: p => promoFor(p) ? salePrice(p) : null, opts: p => p.opts ? OPTS[p.opts].length : 0,
+  avail: p => !activeIn(p) ? 2 : availIn(p) ? 1 : 0, exists: p => activeIn(p) ? 1 : 0, sell: p => sellIn(p) ? 1 : 0
+};
+const CAT_SORT_LABELS = [['', 'Orden original'], ['name:asc', 'Nombre A–Z'], ['name:desc', 'Nombre Z–A'], ['base:asc', 'Precio base, menor a mayor'], ['base:desc', 'Precio base, mayor a menor'],
+  ['store:asc', 'Precio en la tienda, menor a mayor'], ['store:desc', 'Precio en la tienda, mayor a menor'], ['avail:asc', 'Disponibilidad: primero los no disponibles'], ['id:desc', 'Más recientes primero']];
+function sortCatalog(list, sort) {
+  const [k, dir] = (sort || '').split(':'), get = CAT_SORTS[k];
+  if (!get) return list;
+  const sgn = dir === 'desc' ? -1 : 1, cmp = (a, b) => typeof a === 'string' ? a.localeCompare(b, 'es', { numeric: true }) : a - b;
+  return list.map((p, i) => ({ p, i, v: get(p) })).sort((a, b) => {
+    if (a.v == null || b.v == null) return a.v == null ? (b.v == null ? a.i - b.i : 1) : -1;
+    return sgn * cmp(a.v, b.v) || cmp(fold(a.p.name), fold(b.p.name)) || a.i - b.i;
+  }).map(x => x.p);
+}
 function vCatalog() {
   const f = S.cat, qn = fold(f.q.trim()), sh = esc(store().short);
   const inCat = p => !f.c || p.cat[0] === f.c || p.cats2.some(c => c === f.c || topOf(c) === f.c);
-  const test = { all: () => true, on: p => activeIn(p), off: p => !activeIn(p), out: p => activeIn(p) && !availIn(p), special: p => storePrice(p) !== p.price, alert: priceAlert };
+  const test = { all: () => true, on: p => activeIn(p), off: p => !activeIn(p), nosell: p => activeIn(p) && !sellIn(p), out: p => activeIn(p) && !availIn(p), special: p => storePrice(p) !== p.price, alert: priceAlert };
   const hit = p => fold(p.name).includes(qn) || fold(p.id).includes(qn) || String(p.dbId) === qn || p.supCodes.some(c => fold(c.code).includes(qn));
-  const list = (f.st === 'retired' ? RETIRED : P).filter(p => (!qn || hit(p)) && inCat(p) && (!f.b || p.brand === f.b) && (f.st === 'retired' || test[f.st](p)));
-  const retiredRow = p => `<tr class="is-off"><td class="c-prod"><div class="prod">${thumb(p)}<span><b>${esc(p.name)}</b><small>SKU ${esc(p.id)} · ${esc(catPath(p))}</small><span class="chip chip--off" style="margin-top:4px">Retirado</span></span></div></td><td class="c-code">${esc(p.id)}</td><td class="c-pid r">${p.dbId}</td><td class="c-base r">${Q(p.price)}</td><td colspan="5" class="r"><button class="btn btn--ghost btn--sm" type="button" data-act="preact" data-id="${esc(p.id)}">Reactivar</button></td></tr>`;
+  const list0 = (f.st === 'retired' ? RETIRED : P).filter(p => (!qn || hit(p)) && inCat(p) && (!f.b || p.brand === f.b) && (f.st === 'retired' || test[f.st](p)));
+  const list = f.st === 'retired' ? list0 : sortCatalog(list0, f.sort), [sk, sd] = (f.sort || '').split(':');
+  const retiredRow = p => `<tr class="is-off"><td class="c-prod"><div class="prod">${thumb(p)}<span><b>${esc(p.name)}</b><small>SKU ${esc(p.id)} · ${esc(catPath(p))}</small><span class="chip chip--off" style="margin-top:4px">Retirado</span></span></div></td><td class="c-code">${esc(p.id)}</td><td class="c-pid r">${p.dbId}</td><td class="c-base r">${Q(p.price)}</td><td colspan="6" class="r"><button class="btn btn--ghost btn--sm" type="button" data-act="preact" data-id="${esc(p.id)}">Reactivar</button></td></tr>`;
   const cnt = k => k === 'retired' ? RETIRED.length : P.filter(test[k]).length;
-  return `<div class="head"><div><h1>Catálogo</h1><p>El catálogo es el mismo para todas las tiendas. En ${sh} decides qué se vende y a qué precio.</p></div>
+  return `<div class="head"><div><h1>Catálogo</h1><p>El catálogo es el mismo para todas las tiendas. En ${sh} decides qué productos existen, cuáles se pueden vender y a qué precio.</p></div>
     <div class="head__actions"><button class="btn btn--ghost" type="button" data-act="ccopy">${ic('copy')}Copiar listado de tienda</button>${isAdmin() ? `<button class="btn btn--ghost" type="button" data-act="bulk">${ic('upload')}Carga Masiva</button><button class="btn btn--primary btn--sm" type="button" data-act="newprod">${ic('plus', 2.6)}Nuevo Producto</button>` : ''}</div></div>
-  <div class="note">${ic('info')}<span><b>Vendido aquí</b> apagado: ${sh} no lo lleva y los clientes no lo ven. <b>No disponible</b>: se acabó por ahora; los clientes lo ven en gris con “No disponible por ahora” hasta que el <button class="link" type="button" data-act="view" data-v="avail">recorrido diario</button> lo marque de nuevo.</span></div>
+  <div class="note">${ic('info')}<span><b>Existe</b> apagado: ${sh} no lleva el producto (ni sus combos). <b>Se vende</b> apagado: el producto existe en la tienda y se le cuenta el inventario, pero no se ofrece solo; sus combos sí lo usan. <b>No disponible</b>: se acabó por ahora; los clientes lo ven en gris con “No disponible por ahora” (y los combos que lo llevan dejan de ofrecerse) hasta que el <button class="link" type="button" data-act="view" data-v="avail">recorrido diario</button> lo marque de nuevo.</span></div>
   <div class="filters"><label class="search">${ic('search')}<span class="sr">Buscar</span><input id="cat-q" type="search" placeholder="Buscar por nombre, SKU o ID" value="${esc(f.q)}" data-f="q"></label>
     <label><span class="sr">Categoría</span><select id="cat-c" data-f="c"><option value="">Todas las categorías</option>${CATS.map(c => `<option value="${c.id}"${f.c === c.id ? ' selected' : ''}>${c.name}</option>`).join('')}</select></label>
     <label><span class="sr">Marca</span><select id="cat-b" data-f="b"><option value="">Todas las marcas</option>${BRANDS.map(b => `<option value="${b[0]}"${f.b === b[0] ? ' selected' : ''}>${esc(b[1])}</option>`).join('')}</select></label>
-    <label><span class="sr">Estado</span><select id="cat-st" data-f="st">${[['all', 'Todos'], ['on', 'Vendidos aquí'], ['off', 'No se venden aquí'], ['out', 'No disponibles hoy'], ['special', 'Con precio de tienda'], ['alert', 'Con alerta de precio'], ...(isAdmin() ? [['retired', 'Retirados']] : [])].map(o => `<option value="${o[0]}"${f.st === o[0] ? ' selected' : ''}>${o[1]} (${cnt(o[0])})</option>`).join('')}</select></label></div>
-  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Producto</th><th>SKU</th><th class="r">ID</th><th class="r">Precio base</th><th class="r">Precio en ${sh}</th><th>Oferta</th><th class="c-opts">Opciones</th><th>Hoy</th><th>Vendido aquí</th></tr></thead><tbody>
+    <label><span class="sr">Estado</span><select id="cat-st" data-f="st">${[['all', 'Todos'], ['on', 'Existen en la tienda'], ['off', 'No existen aquí'], ['nosell', 'No se venden solos'], ['out', 'No disponibles hoy'], ['special', 'Con precio de tienda'], ['alert', 'Con alerta de precio'], ...(isAdmin() ? [['retired', 'Retirados']] : [])].map(o => `<option value="${o[0]}"${f.st === o[0] ? ' selected' : ''}>${o[1]} (${cnt(o[0])})</option>`).join('')}</select></label>
+    <label class="sort-sel"><span class="sr">Ordenar por</span><select id="cat-sort" data-f="sort">${CAT_SORT_LABELS.map(o => `<option value="${o[0]}"${f.sort === o[0] ? ' selected' : ''}>${o[0] ? 'Ordenar: ' : ''}${o[1]}</option>`).join('')}</select></label></div>
+  <div class="tbl-wrap tbl-wrap--fill"><div class="tbl-scroll"><table class="tbl"><thead><tr>${[['name', 'Producto', ''], ['sku', 'SKU', ''], ['id', 'ID', 'r'], ['base', 'Precio base', 'r'], ['store', 'Precio en ' + sh, 'r'], ['promo', 'Oferta', ''], ['opts', 'Opciones', 'c-opts'], ['avail', 'Disponibilidad', ''], ['exists', 'Existe', ''], ['sell', 'Se vende', '']].map(c => `<th class="${c[2]}"${sk === c[0] ? ` aria-sort="${sd === 'desc' ? 'descending' : 'ascending'}"` : ''}><button class="th-sort${sk === c[0] ? ' is-on' : ''}" type="button" data-act="sort" data-k="${c[0]}">${c[1]}<span class="th-sort__ind" aria-hidden="true">${sk === c[0] ? (sd === 'desc' ? '▼' : '▲') : '↕'}</span></button></th>`).join('')}</tr></thead><tbody>
   ${(f.st === 'retired' ? list.map(retiredRow).join('') : '') || list.map(p => { const sp = storePrice(p), pr = promoFor(p), on = activeIn(p), av = availIn(p), al = priceAlert(p); return `<tr class="${on ? '' : 'is-off'}" data-act="editprod" data-id="${p.id}">
-    <td class="c-prod"><div class="prod">${thumb(p)}<span><b>${esc(p.name)}</b><small>SKU ${esc(p.id)} · ${esc(catPath(p))}${p.cats2.length ? ` · también en ${esc(p.cats2.map(c => catName(c)).join(', '))}` : ''}</small>${p.type === 'combo' || al ? `<span style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${p.type === 'combo' ? `<span class="chip chip--line">Combo</span>` : ''}${al ? `<span class="chip chip--alert">${ic('alert')}Alerta de precio</span>` : ''}</span>` : ''}</span></div></td>
+    <td class="c-prod"><div class="prod">${thumb(p)}<span><b>${esc(p.name)}</b><small>SKU ${esc(p.id)} · ${esc(catPath(p))}${p.cats2.length ? ` · también en ${esc(p.cats2.map(c => catName(c)).join(', '))}` : ''}</small>${p.type === 'combo' || al || (on && !sellIn(p)) ? `<span style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${p.type === 'combo' ? `<span class="chip chip--line">Combo</span>` : ''}${on && !sellIn(p) ? `<span class="chip chip--info">No se vende solo</span>` : ''}${al ? `<span class="chip chip--alert">${ic('alert')}Alerta de precio</span>` : ''}</span>` : ''}</span></div></td>
     <td class="c-code">${esc(p.id)}</td><td class="c-pid r">${p.dbId}</td>
     <td class="c-base r">${Q(p.price)}</td>
     <td class="c-store r price-cell"><b>${Q(sp)}</b>${sp !== p.price ? ' <span class="chip chip--info">Precio de tienda</span>' : ''}</td>
     <td class="c-promo">${pr ? `<span class="chip chip--sale">${Q(salePrice(p))} hasta ${dmy(pr.to)}</span>` : ''}</td>
     <td class="c-opts">${p.opts ? `<span class="chip chip--line">${ic('sliders')}${OPTS[p.opts].length} grupos</span>` : '<span class="muted">—</span>'}</td>
     <td class="c-avail">${!on ? '<span class="avail-ok">—</span>' : av ? '<span class="avail-ok">Disponible</span>' : `<span class="chip chip--off" title="Los clientes lo ven en gris">${ic('clock')}No disponible ${sinceTxt(AVAIL[S.store]['p:' + p.id])}</span>`}</td>
-    <td class="c-act"><label class="toggle" data-stop title="Vendido en ${sh}"><span class="sr">Vendido en ${sh}</span><input type="checkbox" id="on-${p.id}" data-act="active" data-id="${p.id}"${on ? ' checked' : ''}><span class="cap" aria-hidden="true">Se vende</span></label></td></tr>`; }).join('') || `<tr><td colspan="9" style="padding:32px;text-align:center" class="muted">No hay productos con esos filtros.</td></tr>`}
-  </tbody></table><div class="tbl-foot"><span>${f.st === 'retired' ? list.length + ' retirados' : list.length + ' de ' + P.length + ' productos'}</span><span>Toca un producto para editarlo</span></div></div>`;
+    <td class="c-act"><label class="toggle" data-stop title="El producto existe en ${sh} (se cuenta su inventario)"><span class="sr">Existe en ${sh}</span><input type="checkbox" id="on-${p.id}" data-act="active" data-id="${p.id}"${on ? ' checked' : ''}><span class="cap" aria-hidden="true">Existe</span></label></td>
+    <td class="c-act"><label class="toggle" data-stop title="Se puede vender solo en ${sh}"><span class="sr">Se puede vender solo en ${sh}</span><input type="checkbox" id="sell-${p.id}" data-act="sell" data-id="${p.id}"${sellIn(p) ? ' checked' : ''}${on ? '' : ' disabled'}><span class="cap" aria-hidden="true">Se vende</span></label></td></tr>`; }).join('') || `<tr><td colspan="10" style="padding:32px;text-align:center" class="muted">No hay productos con esos filtros.</td></tr>`}
+  </tbody></table></div><div class="tbl-foot"><span>${f.st === 'retired' ? list.length + ' retirados' : list.length + ' de ' + P.length + ' productos'}</span><span>Toca un producto para editarlo</span></div></div>`;
 }
 function catSelects(path) {
   const l1 = CATS, n1 = l1.find(c => c.id === path[0]), l2 = n1 && n1.kids, n2 = l2 && l2.find(c => c.id === path[1]), l3 = n2 && n2.kids;
@@ -1222,6 +1266,7 @@ function storeOptsHtml(d) {
     <span class="field__hint">Vacío usa el precio adicional base de la opción. Lo que falta hoy se marca en el recorrido diario.</span></div>`;
 }
 const scRows = d => (d.supCodes || []).map((c, i) => `<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="text" list="sc-list" value="${esc(c.supplier)}" data-sc="supplier" data-i="${i}" placeholder="Proveedor" aria-label="Proveedor ${i + 1}" maxlength="150" style="flex:1;min-width:0"><input type="text" value="${esc(c.code)}" data-sc="code" data-i="${i}" placeholder="Código" aria-label="Código del proveedor ${i + 1}" maxlength="60" style="flex:1;min-width:0"><button class="x-btn" type="button" data-act="scdel" data-i="${i}" aria-label="Quitar código">${ic('trash')}</button></div>`).join('') || '<p class="muted" style="font-size:14px;margin-bottom:8px">Sin códigos de proveedor todavía.</p>';
+const SHOW_EXTRA_CATS = false; // "Categorías adicionales" is hidden for now; the data and the save keep working
 function prodDrawer() {
   const d = draft, tab = d.tab;
   const tabs = [['gen', 'General'], ['stores', 'Tiendas'], ['opts', 'Opciones'], ['inv', 'Inventario']];
@@ -1238,7 +1283,7 @@ function prodDrawer() {
       <button class="link" type="button" data-act="cmpadd" style="align-self:flex-start">+ Agregar producto</button>
       ${sum ? `<span class="field__hint">Por separado: ${Q(sum)}${d.price ? ` · el combo ahorra ${Q(Math.max(0, sum - d.price))}` : ''}. Lo que el cliente elige (p. ej. la bebida) se define en la pestaña Opciones y es obligatorio.</span>` : ''}</div>` : ''}
     ${catSelects(d.cat)}
-    <div class="field"><span class="label">Categorías adicionales <span class="muted">(opcional)</span></span><div class="cchips">${primary.length ? `<span class="cchip is-primary">${esc(catName(primary[0]))} · principal</span>` : ''}${flatCats().filter(c => c[0] !== d.cat[0] && c[0] !== d.cat[1]).map(c => { const on = d.cats2.includes(c[0]); return `<button type="button" class="cchip" aria-pressed="${on}" data-act="pcat2" data-c="${c[0]}">${on ? ic('check', 3) : ''}${esc(c[1])}</button>`; }).join('')}</div><span class="field__hint">El producto también aparece en estas categorías. La principal se usa en la ruta y en los reportes.</span></div>
+    ${SHOW_EXTRA_CATS ? `<div class="field"><span class="label">Categorías adicionales <span class="muted">(opcional)</span></span><div class="cchips">${primary.length ? `<span class="cchip is-primary">${esc(catName(primary[0]))} · principal</span>` : ''}${flatCats().filter(c => c[0] !== d.cat[0] && c[0] !== d.cat[1]).map(c => { const on = d.cats2.includes(c[0]); return `<button type="button" class="cchip" aria-pressed="${on}" data-act="pcat2" data-c="${c[0]}">${on ? ic('check', 3) : ''}${esc(c[1])}</button>`; }).join('')}</div><span class="field__hint">El producto también aparece en estas categorías. La principal se usa en la ruta y en los reportes.</span></div>` : ''}
     <div class="fields">${d.id ? `<div class="field"><label for="pf-pid">ID <span class="muted">(no se edita)</span></label><input id="pf-pid" type="text" value="${d.dbId}" disabled></div>` : ''}
       <div class="field"><label for="pf-sku">SKU${d.id ? '' : ' <span class="muted">(opcional)</span>'}</label><input id="pf-sku" type="text" value="${esc(d.sku || '')}" data-pf="sku" maxlength="50" placeholder="Se genera del nombre" autocomplete="off"><span class="field__hint">${d.id ? 'Letras, números, punto y guiones. Si lo cambias, el enlace del producto en la tienda cambia; el SKU anterior se guarda y sigue encontrando el producto.' : 'Letras, números, punto y guiones.'}</span></div></div>
     <div class="fields"><div class="field"><label for="pf-brand">Marca</label><select id="pf-brand" data-pf="brand"><option value="">Sin marca</option>${BRANDS.map(x => `<option value="${x[0]}"${d.brand === x[0] ? ' selected' : ''}>${esc(x[1])}</option>`).join('')}</select></div>
@@ -1250,12 +1295,12 @@ function prodDrawer() {
       <div id="pf-guard" aria-live="polite">${guardHtml(guard(d))}</div></div>
     <div class="field"><span class="label">Foto</span><div style="display:flex;gap:12px;align-items:center"><span id="pf-prev">${prodPhotoPrev(d)}</span><label class="drop" style="flex:1;position:relative">${ic('upload')}<span><b>Sube una foto</b> o arrástrala aquí</span><span>JPG, PNG o WebP, fondo claro. Se ajusta sola a 800 px y se guarda con el código del producto.</span><input type="file" accept="image/jpeg,image/png,image/webp" id="pf-photo" data-act="photo"></label></div>${d.photo && !d.removeImage || d.image ? `<button class="link" type="button" data-act="photodel" style="margin-top:6px">Quitar foto</button>` : ''}</div>`;
   }
-  if (tab === 'stores') body = `<div class="note">${ic('info')}<span>Deja el precio vacío para usar el precio base (${Q(d.price || 0)}). Si apagas <b>Vendido aquí</b>, el producto no aparece en esa tienda. Si apagas <b>Se vende solo</b>, no se ve en el catálogo de esa tienda, pero sus combos sí pueden incluirlo. Lo que falta hoy se marca en el recorrido diario.</span></div>
-    <table class="stores-tbl"><thead><tr><th>Tienda</th><th>Vendido aquí</th><th>Se vende solo</th><th>Precio de tienda</th></tr></thead><tbody>${STORES.map(s => { const o = d.st[s.id] || {}; const on = o.active !== false, since = d.id && AVAIL[s.id]['p:' + d.id]; return `<tr><td><b>${esc(s.short)}</b><small class="muted" style="display:block;font-size:12px;line-height:16px">${!on ? 'No se vende' : o.alone === false ? 'Solo dentro de combos' : since ? 'No disponible ' + sinceTxt(since) : 'Disponible hoy'}</small></td><td><label class="toggle"><span class="sr">Vendido en ${esc(s.short)}</span><input type="checkbox" id="ps-on-${s.id}" data-act="pson" data-s="${s.id}"${on ? ' checked' : ''}></label></td><td><label class="toggle"><span class="sr">Se vende solo en ${esc(s.short)}</span><input type="checkbox" id="ps-alone-${s.id}" data-act="psalone" data-s="${s.id}"${o.alone !== false ? ' checked' : ''}${on ? '' : ' disabled'}></label></td><td><input type="text" inputmode="decimal" id="ps-pr-${s.id}" data-act="pspr" data-s="${s.id}" value="${o.price != null ? o.price.toFixed(2) : ''}" placeholder="${(d.price || 0).toFixed(2)}"${on ? '' : ' disabled'} aria-label="Precio en ${esc(s.short)}"><span class="ps-w" id="ps-w-${s.id}">${storeWarn(d, s.id)}</span></td></tr>`; }).join('')}</tbody></table>
+  if (tab === 'stores') body = `<div class="note">${ic('info')}<span>Deja el precio vacío para usar el precio base (${Q(d.price || 0)}). <b>Existe en la tienda</b> significa que el producto está físicamente en esa tienda y se le cuenta el inventario. <b>Se puede vender</b> es aparte: si lo apagas, el producto no aparece solo en el catálogo, pero sus combos siguen usándolo mientras haya existencias. Si no existe en la tienda, tampoco se vende. Lo que falta hoy se marca en el recorrido diario.</span></div>
+    <table class="stores-tbl"><thead><tr><th>Tienda</th><th>Existe en la tienda</th><th>Se puede vender</th><th>Precio de tienda</th></tr></thead><tbody>${STORES.map(s => { const o = d.st[s.id] || {}; const on = o.active !== false, since = d.id && AVAIL[s.id]['p:' + d.id]; return `<tr><td><b>${esc(s.short)}</b><small class="muted" style="display:block;font-size:12px;line-height:16px">${!on ? 'No se vende' : o.sellable === false ? 'Existe, pero no se vende solo' : since ? 'No disponible ' + sinceTxt(since) : 'Disponible hoy'}</small></td><td><label class="toggle"><span class="sr">Vendido en ${esc(s.short)}</span><input type="checkbox" id="ps-on-${s.id}" data-act="pson" data-s="${s.id}"${on ? ' checked' : ''}></label></td><td><label class="toggle"><span class="sr">Se puede vender en ${esc(s.short)}</span><input type="checkbox" id="ps-sell-${s.id}" data-act="pssell" data-s="${s.id}"${o.sellable !== false ? ' checked' : ''}${on ? '' : ' disabled'}></label></td><td><input type="text" inputmode="decimal" id="ps-pr-${s.id}" data-act="pspr" data-s="${s.id}" value="${o.price != null ? o.price.toFixed(2) : ''}" placeholder="${(d.price || 0).toFixed(2)}"${on ? '' : ' disabled'} aria-label="Precio en ${esc(s.short)}"><span class="ps-w" id="ps-w-${s.id}">${storeWarn(d, s.id)}</span></td></tr>`; }).join('')}</tbody></table>
     <div id="pf-guard" aria-live="polite">${guardHtml(guard(d))}</div>`;
   if (tab === 'opts') {
     const cmb = d.type === 'combo';
-    body = (cmb ? `<p class="muted" style="font-size:14px">Lo que el cliente elige además del producto principal, por ejemplo la bebida. Cada elección es obligatoria: el cliente escoge de una lista de productos del catálogo antes de añadir el combo al carrito.</p><datalist id="prod-list">${P.filter(x => x.type !== 'combo').map(x => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>`
+    body = (cmb ? `<p class="muted" style="font-size:14px">Lo que el cliente elige además del producto principal, por ejemplo la bebida. Cada elección es obligatoria: el cliente escoge de una lista de productos del catálogo antes de añadir el combo al carrito.</p>${inheritedNote(d)}<datalist id="prod-list">${P.filter(x => x.type !== 'combo').map(x => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>`
       : `<p class="muted" style="font-size:14px">Para comida preparada y combos. El cliente arma cada unidad por separado. Los grupos obligatorios deben elegirse antes de añadir al carrito.</p>`) + `<div class="groups">` +
       d.groups.map((g, gi) => `<div class="grp"><div class="grp__head"><div class="field"><label for="g-${gi}">${cmb ? 'Nombre de la elección' : 'Nombre del grupo'}</label><input id="g-${gi}" type="text" value="${esc(g.name)}" data-act="gname" data-g="${gi}"${cmb ? ' placeholder="Ej.: Bebida"' : ''}></div><button class="x-btn" type="button" data-act="gdel" data-g="${gi}" aria-label="Eliminar ${cmb ? 'elección' : 'grupo'}">${ic('trash')}</button></div>
         <div class="grp__rules">${cmb ? `<span class="gok">${ic('check', 3)}Obligatorio</span><span class="muted">El cliente elige ${g.max === 1 ? '1 producto' : g.max + ' productos'} de esta lista</span>`
@@ -1300,7 +1345,7 @@ async function saveProd(force) {
   const stores = {};
   STORES.forEach(s => {
     const o = d.st[s.id] || {};
-    const e = { active: o.active !== false, alone: o.alone !== false };
+    const e = { active: o.active !== false, sellable: o.sellable !== false };
     if (o.price != null) e.price = o.price; else if (d.id) e.price = null;
     stores[s.id] = e;
   });
@@ -1803,11 +1848,27 @@ function vUsers() {
     <div class="tbl-wrap" style="margin-top:16px"><table class="tbl"><thead><tr><th>Usuario</th><th>Rol</th><th>Tiendas</th><th>Último acceso</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table><div class="tbl-foot"><span>${USERS.length} usuarios</span><span>Toca un usuario para editarlo</span></div></div>`;
 }
 const VIEWS = { users: vUsers, orders: vOrders, catalog: vCatalog, avail: vAvail, promos: vPromos, sales: vSales, store: vStore, categories: vCategories };
+function setTopbarH() { const t = document.getElementById('topbar'); if (t && t.offsetHeight) document.documentElement.style.setProperty('--topbar-h', t.offsetHeight + 'px'); }
+// Minimum height of the catalog area: its fixed parts + the table header, 5 rows and the footer. Shorter windows scroll the whole page instead.
+function setFillMin() {
+  const v = document.getElementById('view');
+  if (!document.body.classList.contains('fill-view')) { v.style.removeProperty('--fill-min'); return; }
+  const cs = getComputedStyle(v), kids = [...v.children], fixed = kids.filter(k => !k.classList.contains('tbl-wrap--fill')), w = v.querySelector('.tbl-wrap--fill');
+  let tbl = 0;
+  if (w) { const th = w.querySelector('thead'), ft = w.querySelector('.tbl-foot'), hs = [...w.querySelectorAll('tbody tr')].slice(0, 25).map(r => r.offsetHeight).sort((x, y) => x - y), med = hs.length ? hs[hs.length >> 1] : 64; tbl = (th ? th.offsetHeight : 0) + 5 * med + (ft ? ft.offsetHeight : 0) + 2; } // median row height: one tall row must not decide the minimum
+  const gap = parseFloat(cs.rowGap) || 0, pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  v.style.setProperty('--fill-min', Math.ceil(fixed.reduce((s, k) => s + k.offsetHeight, 0) + gap * (kids.length - 1) + pad + tbl) + 'px');
+}
+window.addEventListener('resize', () => { setTopbarH(); setFillMin(); });
 function render(keepScroll) {
   document.body.classList.remove('is-auth');
-  const y = window.scrollY, ae = document.activeElement && document.activeElement.id;
+  const y = window.scrollY, ae = document.activeElement && document.activeElement.id, ts = document.querySelector('.tbl-scroll'), tsTop = ts ? ts.scrollTop : 0;
   renderChrome();
+  document.body.classList.toggle('fill-view', S.view === 'catalog'); // catalog: header and footer stay put, only the table rows scroll
+  setTopbarH();
   document.getElementById('view').innerHTML = VIEWS[S.view]();
+  setFillMin();
+  if (keepScroll && S.view === 'catalog') { const n = document.querySelector('.tbl-scroll'); if (n) n.scrollTop = tsTop; }
   if (S.view === 'sales') bindChart();
   if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
   if (ae) { const el = document.getElementById(ae); if (el && el.tagName === 'INPUT') { el.focus({ preventScroll: true }); try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} } }
@@ -1876,7 +1937,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-stop]')) { e.stopPropagation(); return; }
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act, o = S.sel && ORDERS.find(x => x.id === S.sel);
-  if (['active', 'pson', 'psalone', 'greq', 'pmstore', 'pmban', 'banclick', 'bnstore', 'method', 'hclosed', 'subq', 'swq', 'photo', 'catphoto', 'bulkfile', 'pmovr', 'cmpp', 'cmpq', 'optsold', 'optprice'].includes(a)) return; // handled on change/input
+  if (['active', 'sell', 'pson', 'pssell', 'greq', 'pmstore', 'pmban', 'banclick', 'bnstore', 'method', 'hclosed', 'subq', 'swq', 'photo', 'catphoto', 'bulkfile', 'pmovr', 'cmpp', 'cmpq', 'optsold', 'optprice'].includes(a)) return; // handled on change/input
   if (a === 'sclose') { if (e.target === t || t.tagName === 'BUTTON') closeSheet(); return; }
   // These actions work on the open order; with the drawer closed there is none (S.sel is null).
   if (['pick', 'adj', 'subpick', 'subset', 'subclear'].includes(a) && !o) { closeSheet(); toast('Abre el pedido para hacer este cambio.'); return; }
@@ -1934,6 +1995,7 @@ document.addEventListener('click', e => {
     case 'more': moreSheet(); break;
     case 'col': S.col = t.dataset.c; render(true); break;
     case 'live': { const next = !S.live; act(async () => { await post('store-settings', { accepting: next }); toast(next ? 'Recibiendo pedidos de nuevo' : 'Pedidos en pausa. Los clientes ven la tienda cerrada.'); render(true); }); break; }
+    case 'sort': { const k = t.dataset.k, [ck, cd] = (S.cat.sort || '').split(':'); S.cat.sort = ck !== k ? k + ':asc' : cd === 'asc' ? k + ':desc' : ''; render(true); const n = document.querySelector('.tbl-scroll'); if (n) n.scrollTop = 0; break; }
     case 'open': S.sel = t.dataset.id; S.otab = 'det'; draft = null; S.view = 'orders'; render(true); renderDrawer(); break;
     case 'otab': { S.otab = t.dataset.t; renderDrawer(); const b = document.querySelector('.drawer__body'); if (b) b.scrollTop = 0; break; }
     case 'close': closeDrawer(); break;
@@ -2095,8 +2157,10 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target, a = t.dataset.act;
   if (a === 'store') { S.sel = null; draft = null; document.getElementById('drawer').innerHTML = ''; S.store = t.value; boot(); return; }
-  if (a === 'active') { const p = PBY(t.dataset.id), on = t.checked; act(async () => { await post('store-products', { sku: p.id, sold: on }); render(true); toast(`${esc(p.name)} ${on ? 'se vende' : 'ya no se vende'} en ${esc(store().short)}`); }); return; }
-  if (a === 'psalone') { draft.st[t.dataset.s] = Object.assign({}, draft.st[t.dataset.s], { alone: t.checked }); renderDrawer(); return; }
+  if (a === 'active') { const p = PBY(t.dataset.id), on = t.checked; act(async () => { await post('store-products', { sku: p.id, sold: on }); render(true); toast(`${esc(p.name)} ${on ? 'ahora existe' : 'ya no existe'} en ${esc(store().short)}`); }); return;
+  }
+  if (a === 'sell') { const p = PBY(t.dataset.id), on = t.checked; act(async () => { await post('store-products', { sku: p.id, sellable: on }); render(true); toast(`${esc(p.name)} ${on ? 'se puede vender' : 'ya no se vende solo'} en ${esc(store().short)}`); }); return; }
+  if (a === 'pssell') { draft.st[t.dataset.s] = Object.assign({}, draft.st[t.dataset.s], { sellable: t.checked }); renderDrawer(); return; }
   if (a === 'pson') { draft.st[t.dataset.s] = Object.assign({}, draft.st[t.dataset.s], { active: t.checked }); renderDrawer(); return; }
   if (a === 'optsold') { const oid = +t.dataset.o, on = t.checked; act(async () => { await post('store-options', { optionId: oid, sold: on }); renderDrawer(); toast(`${on ? 'Se vende' : 'Ya no se vende'} aquí`); }); return; }
   if (a === 'optprice') { const raw = t.value.trim(), v = num(raw); if (raw !== '' && v == null) { toast('Escribe un monto válido, p. ej. 2.50'); renderDrawer(); return; } act(async () => { await post('store-options', { optionId: +t.dataset.o, priceDelta: v }); renderDrawer(); toast('Precio adicional de la tienda guardado'); }); return; }

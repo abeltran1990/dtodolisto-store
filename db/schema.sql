@@ -468,7 +468,7 @@ CREATE TABLE web_store_products (
     spr_StoreID              int           NOT NULL,
     spr_ProductID            int           NOT NULL,
     spr_IsAvailable          tinyint(1)    NULL DEFAULT 1 COMMENT 'Set by the dashboard switch and the daily sweep',
-    spr_IsSoldAlone          tinyint(1)    NOT NULL DEFAULT 1 COMMENT '0 = only available inside combos of this store',
+    spr_IsSellable           tinyint(1)    NOT NULL DEFAULT 1 COMMENT 'Row = the product exists in this store (stock is tracked). 1 = it can be sold on its own; 0 = not offered alone (its combos still use it)',
     spr_DateUnavailableSince datetime      NULL COMMENT 'When it was last marked unavailable. NULL while available',
     spr_DateLastChecked      datetime      NULL COMMENT 'Last daily sweep that confirmed its state',
     spr_PriceOverride        decimal(10,2) NULL COMMENT 'NULL = base price',

@@ -494,9 +494,9 @@ class CmsCatalogController extends CmsBase
                 if (!$has) {
                     $db->exec('INSERT INTO web_store_products (spr_StoreID, spr_ProductID, spr_IsAvailable, spr_UpdatedByStaffID) VALUES (?,?,1,?)', [$s, $pid, self::staffId()]);
                 }
-                if (array_key_exists('alone', $v)) {
-                    // Off = the store has the product but only inside its combos (hidden from the catalog and search).
-                    $db->exec('UPDATE web_store_products SET spr_IsSoldAlone = ?, spr_UpdatedByStaffID = ? WHERE spr_StoreID = ? AND spr_ProductID = ?', [!empty($v['alone']) ? 1 : 0, self::staffId(), $s, $pid]);
+                if (array_key_exists('sellable', $v)) {
+                    // Off = the product exists in the store (stock is counted) but is not offered on its own; its combos still use it.
+                    $db->exec('UPDATE web_store_products SET spr_IsSellable = ?, spr_UpdatedByStaffID = ? WHERE spr_StoreID = ? AND spr_ProductID = ?', [!empty($v['sellable']) ? 1 : 0, self::staffId(), $s, $pid]);
                 }
                 if (array_key_exists('price', $v)) {
                     $pv = $v['price'] === null || $v['price'] === '' ? null : (float) $v['price'];
@@ -619,8 +619,8 @@ class CmsCatalogController extends CmsBase
             if (!$db->one('SELECT 1 FROM web_store_products WHERE spr_StoreID = ? AND spr_ProductID = ?', [$sid, $pid])) {
                 throw new CmsError(409, 'Este producto no se vende en la tienda.');
             }
-            if (array_key_exists('alone', $b)) {
-                $db->exec('UPDATE web_store_products SET spr_IsSoldAlone = ?, spr_UpdatedByStaffID = ? WHERE spr_StoreID = ? AND spr_ProductID = ?', [!empty($b['alone']) ? 1 : 0, self::staffId(), $sid, $pid]);
+            if (array_key_exists('sellable', $b)) {
+                $db->exec('UPDATE web_store_products SET spr_IsSellable = ?, spr_UpdatedByStaffID = ? WHERE spr_StoreID = ? AND spr_ProductID = ?', [!empty($b['sellable']) ? 1 : 0, self::staffId(), $sid, $pid]);
             }
             if (array_key_exists('price', $b)) {
                 $pv = $b['price'] === null || $b['price'] === '' ? null : (float) $b['price'];
