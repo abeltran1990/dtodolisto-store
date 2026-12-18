@@ -164,6 +164,8 @@ svg { flex: none; }
 .oc.is-new { border: 2px solid var(--naranja); padding: 11px 13px; }
 .oc.is-sel { box-shadow: var(--focus-ring); }
 .oc.is-flash { animation: flash 1.2s ease 2; }
+.icon-btn.is-spinning svg { animation: spin 800ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes flash { 50% { background: var(--naranja-suave); } }
 .oc__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .oc__id { font: 700 15px/20px var(--font-display); font-variant-numeric: tabular-nums; }
@@ -586,6 +588,20 @@ details.aopts summary { cursor: pointer; font: 600 13px/18px var(--font-body); c
 .alert { margin: 0; padding: 10px 14px; border-radius: var(--radius-md); font: 500 14px/20px var(--font-body); }
 .alert--ok { background: #e3f4e9; color: #1b6b3c; border: 1px solid #b7e0c6; }
 .alert--err { background: #fde4e1; color: #a52a1c; border: 1px solid #f3b9b2; }
+/* Password and PIN boxes are text inputs drawn as dots, so browsers do not offer to save them (see secretInput). */
+.secret { -webkit-text-security: disc; text-security: disc; letter-spacing: .08em; }
+.auth-note { margin: 0; font: 400 14px/20px var(--font-body); }
+.auth-who { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 400 16px/22px var(--font-body); }
+.code-input { text-align: center; font: 700 28px/36px var(--font-display); letter-spacing: .4em; }
+.code-big { font: 800 28px/36px var(--font-display); letter-spacing: .16em; color: var(--azul); }
+.dev-card { border-left: 6px solid var(--naranja); margin: 16px 0; padding: 16px; }
+.dev-card h2 small { display: block; font-weight: 400; color: var(--gris-medio); }
+.dev-row { display: flex; align-items: center; gap: 16px; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid var(--linea); flex-wrap: wrap; }
+.dev-row > div:first-child { flex: 1 1 200px; display: flex; flex-direction: column; }
+.dev-row small { color: var(--gris-medio); }
+.pin-box { display: flex; gap: 32px; padding: 16px; margin: 12px 0; background: var(--gris-suave); border-radius: var(--radius-md); }
+.pin-box small { display: block; color: var(--gris-medio); }
+.pin-box b { font: 700 20px/28px var(--font-display); }
 fieldset.ro { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 fieldset.ro select:disabled, fieldset.ro textarea:disabled { background: var(--gris-suave); border-color: var(--linea); color: var(--gris-medio); }
 .preview-tbl td.num, .preview-tbl th.num { text-align: right; }
@@ -731,7 +747,8 @@ const I = {
   chat: '<path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/><path d="M9 10.5h6M9 13.5h4"/>',
   checklist: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5 2.5-2.5M3.5 18l1.5 1.5 2.5-2.5"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
-  closed: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'
+  closed: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/>'
 };
 const ic = (n, w = 2.2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 
@@ -822,6 +839,7 @@ async function boot() {
     const r = await call('GET', 'bootstrap', { store: S.store || '' });
     S.authed = true; S.me = r.data.staff;
     applyBoot(r.data);
+    pollDevices();
     if (S.view === 'avail' && !SWEEP[S.store].exists) await post('sweep/start', { op: 'start' });
   } catch (e) {
     if (e.status === 401) { showLogin(); return; }
@@ -831,55 +849,138 @@ async function boot() {
   render();
 }
 
-// Sign-in screen with the three modes of the Piensaenarroz CMS: login, recover, reset (token from the e-mailed link).
-const AUTH = { mode: 'login', email: '', token: '', msg: '', err: '', busy: false };
+// Sign-in screen. Modes: login, recover, reset (token from the e-mailed link).
+// Login has three steps: 'id' (user or email), 'secret' (password for an admin, 6-digit PIN for everyone else: decided by
+// the '@' in the identifier, never by asking the server) and 'code' (a device that is not trusted yet).
+const AUTH = { mode: 'login', step: 'id', ident: '', challenge: '', method: '', sentTo: '', email: '', token: '', msg: '', err: '', busy: false };
+const isAdminId = v => v.includes('@');
+const rnd = () => 'f' + Math.random().toString(36).slice(2, 10);
+// A password or PIN box is a plain text input drawn as dots (CSS text-security), with a random name and no autocomplete,
+// so browsers do not recognise it as a password field and do not offer to save it (shared machines).
+// Browsers without text-security get the same look from maskFallback.
+const NATIVE_MASK = !!(window.CSS && CSS.supports && (CSS.supports('-webkit-text-security', 'disc') || CSS.supports('text-security', 'disc')));
+function secretInput(id, extra, required = true) {
+  return `<input id="${id}" class="secret" type="text" name="${rnd()}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" ${extra || ''}${required ? ' required' : ''}>`;
+}
+// Fallback masking: the real text lives in el._v and the box shows one dot per character.
+function maskFallback(el) {
+  if (!el || NATIVE_MASK || el._v !== undefined) return;
+  el._v = '';
+  const show = pos => { el.value = '•'.repeat(el._v.length); try { el.setSelectionRange(pos, pos); } catch (e) { /* not focusable */ } };
+  el.addEventListener('beforeinput', ev => {
+    const s = el.selectionStart, e2 = el.selectionEnd, t = ev.inputType;
+    let ins = '', from = s, to = e2;
+    if (t === 'insertText' || t === 'insertFromPaste' || t === 'insertReplacementText') ins = ev.data != null ? ev.data : (ev.dataTransfer ? ev.dataTransfer.getData('text') : '');
+    else if (t === 'deleteContentBackward') { if (s === e2) from = Math.max(0, s - 1); }
+    else if (t === 'deleteContentForward') { if (s === e2) to = Math.min(el._v.length, e2 + 1); }
+    else if (t.startsWith('delete')) { if (s === e2) { from = 0; to = el._v.length; } }
+    else return;
+    ev.preventDefault();
+    el._v = el._v.slice(0, from) + ins + el._v.slice(to);
+    if (el.maxLength > 0) el._v = el._v.slice(0, el.maxLength);
+    show(from + ins.length);
+  });
+}
+const secretVal = el => (el && el._v !== undefined ? el._v : el ? el.value : '');
 function showLogin(msg) {
-  S.authed = false; S.sel = null; draft = null; cdraft = null; S.me = null;
+  S.authed = false; S.sel = null; draft = null; cdraft = null; S.me = null; PENDING = [];
   ['side', 'tabbar', 'topbar', 'drawer', 'sheet'].forEach(id => { document.getElementById(id).innerHTML = ''; });
   document.title = "D' Todo Listo Gestión";
-  AUTH.err = msg || ''; AUTH.msg = ''; AUTH.busy = false;
+  AUTH.mode = 'login'; AUTH.step = 'id'; AUTH.ident = ''; AUTH.challenge = ''; AUTH.err = msg || ''; // the machine is shared: do not leave the last user's name behind AUTH.msg = ''; AUTH.busy = false;
   paintAuth();
 }
-function setAuthMode(mode) { AUTH.mode = mode; AUTH.err = ''; AUTH.msg = ''; AUTH.busy = false; paintAuth(); }
+function setAuthMode(mode) { AUTH.mode = mode; AUTH.step = 'id'; AUTH.err = ''; AUTH.msg = ''; AUTH.busy = false; paintAuth(); }
+function setAuthStep(step) { AUTH.step = step; AUTH.err = ''; AUTH.msg = ''; AUTH.busy = false; if (step === 'id') AUTH.challenge = ''; paintAuth(); }
+function loginForm() {
+  const btn = (txt, busy) => `<button class="btn btn--primary btn--block" type="submit"${AUTH.busy ? ' disabled' : ''}>${AUTH.busy ? busy : txt}</button>`;
+  if (AUTH.step === 'id') {
+    return `<form id="login-form" class="auth-form">
+      <div class="field"><label for="lg-id">Usuario o correo</label><input id="lg-id" type="text" name="${rnd()}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore data-bwignore value="${esc(AUTH.ident)}" required></div>
+      ${btn('Continuar', 'Un momento...')}
+      <button class="link" type="button" data-act="authmode" data-v="recover">Olvidé mi contraseña</button>
+      <p class="muted auth-note">¿Entras con usuario y PIN y lo olvidaste? Pide a un administrador que te genere uno nuevo.</p></form>`;
+  }
+  if (AUTH.step === 'secret') {
+    const adm = isAdminId(AUTH.ident);
+    return `<form id="login-form" class="auth-form">
+      <p class="auth-who"><b>${esc(AUTH.ident)}</b><button class="link" type="button" data-act="authstep" data-v="id">Cambiar</button></p>
+      <div class="field"><label for="lg-secret">${adm ? 'Contraseña' : 'PIN (6 números)'}</label>${secretInput('lg-secret', adm ? '' : 'inputmode="numeric" maxlength="6"')}</div>
+      ${btn('Entrar', 'Ingresando...')}</form>`;
+  }
+  const how = AUTH.method === 'email'
+    ? `Enviamos un código de 6 números a <b>${esc(AUTH.sentTo)}</b>.`
+    : 'Pide a un administrador el código de 6 números: lo ve en la gestión, en Usuarios.';
+  return `<form id="device-form" class="auth-form">
+    <p class="auth-note">Entras desde un dispositivo nuevo (o pasó más de una semana sin entrar). ${how} Vale 10 minutos.</p>
+    <div class="field"><label for="dv-code">Código</label><input id="dv-code" class="code-input" type="text" name="${rnd()}" inputmode="numeric" maxlength="6" autocomplete="off" data-lpignore="true" data-1p-ignore required></div>
+    ${btn('Verificar', 'Verificando...')}
+    <button class="link" type="button" data-act="authstep" data-v="id">Volver</button></form>`;
+}
 function paintAuth() {
   document.body.classList.add('is-auth'); // no navigation rail on the sign-in card
   const m = AUTH.mode;
-  const title = m === 'login' ? 'CMS Login' : m === 'recover' ? 'Recuperar Password' : 'Restablecer Password';
+  const title = m === 'login' ? (AUTH.step === 'code' ? 'Dispositivo nuevo' : 'CMS Login') : m === 'recover' ? 'Recuperar Password' : 'Restablecer Password';
   const alerts = (AUTH.msg ? `<p class="alert alert--ok" role="status">${esc(AUTH.msg)}</p>` : '') + (AUTH.err ? `<p class="alert alert--err" role="alert">${esc(AUTH.err)}</p>` : '');
   const back = `<button class="link" type="button" data-act="authmode" data-v="login">Volver al login</button>`;
   let form;
   if (m === 'login') {
-    form = `<form id="login-form" class="auth-form">
-      <div class="field"><label for="lg-email">Email</label><input id="lg-email" type="email" autocomplete="username" value="${esc(AUTH.email)}" required></div>
-      <div class="field"><label for="lg-pass">Password</label><input id="lg-pass" type="password" autocomplete="current-password" required></div>
-      <button class="btn btn--primary btn--block" type="submit"${AUTH.busy ? ' disabled' : ''}>${AUTH.busy ? 'Ingresando...' : 'Entrar'}</button>
-      <button class="link" type="button" data-act="authmode" data-v="recover">Olvide mi password</button></form>`;
+    form = loginForm();
   } else if (m === 'recover') {
     form = `<form id="recover-form" class="auth-form">
-      <div class="field"><label for="rc-email">Email</label><input id="rc-email" type="email" autocomplete="username" value="${esc(AUTH.email)}" required></div>
+      <div class="field"><label for="rc-email">Email</label><input id="rc-email" type="email" autocomplete="off" value="${esc(AUTH.email)}" required></div>
+      <p class="muted auth-note">Solo para administradores. Si entras con usuario y PIN, pide uno nuevo a un administrador.</p>
       <button class="btn btn--primary btn--block" type="submit"${AUTH.busy ? ' disabled' : ''}>${AUTH.busy ? 'Procesando...' : 'Enviar Recuperacion'}</button>${back}</form>`;
   } else {
     form = `<form id="reset-form" class="auth-form">
-      <div class="field"><label for="rs-pass">Nueva Password</label><input id="rs-pass" type="password" minlength="8" autocomplete="new-password" required></div>
-      <div class="field"><label for="rs-conf">Confirmar Password</label><input id="rs-conf" type="password" minlength="8" autocomplete="new-password" required></div>
+      <div class="field"><label for="rs-pass">Nueva Password</label>${secretInput('rs-pass', 'minlength="8"')}</div>
+      <div class="field"><label for="rs-conf">Confirmar Password</label>${secretInput('rs-conf', 'minlength="8"')}</div>
       <button class="btn btn--primary btn--block" type="submit"${AUTH.busy ? ' disabled' : ''}>${AUTH.busy ? 'Procesando...' : 'Actualizar Password'}</button>${back}</form>`;
   }
   document.getElementById('view').innerHTML = `<section class="panel auth-panel" aria-labelledby="h-login">
     <div class="auth-brand">${ic('store')}<span>D' Todo Listo Gestión</span></div>
     <h2 class="auth-title" id="h-login">${title}</h2>${alerts}${form}</section>`;
+  document.querySelectorAll('.secret').forEach(maskFallback);
   const f = document.querySelector('.auth-form input'); if (f) f.focus();
 }
 async function login() {
-  AUTH.email = document.getElementById('lg-email').value.trim();
-  const password = document.getElementById('lg-pass').value;
+  if (AUTH.step === 'id') {
+    const v = document.getElementById('lg-id').value.trim().toLowerCase();
+    if (!v) return;
+    AUTH.ident = v; if (isAdminId(v)) AUTH.email = v;
+    setAuthStep('secret');
+    return;
+  }
+  const secret = secretVal(document.getElementById('lg-secret'));
+  if (!isAdminId(AUTH.ident) && !/^\d{6}$/.test(secret)) { AUTH.err = 'El PIN tiene 6 números.'; paintAuth(); return; }
   AUTH.busy = true; AUTH.err = ''; AUTH.msg = ''; paintAuth();
+  let r;
   try {
-    await call('POST', 'auth/login', null, { email: AUTH.email, password });
+    r = await call('POST', 'auth/login', null, { identifier: AUTH.ident, secret });
   } catch (e) {
     AUTH.busy = false; AUTH.err = e.message; paintAuth();
     return;
   }
   AUTH.busy = false;
+  if (r.deviceCheck) { // right password or PIN, but this device is not trusted yet: ask for the code
+    AUTH.step = 'code'; AUTH.challenge = r.deviceCheck.challenge; AUTH.method = r.deviceCheck.method; AUTH.sentTo = r.deviceCheck.sentTo || '';
+    paintAuth();
+    return;
+  }
+  S.view = 'orders';
+  boot();
+}
+async function verifyDevice() {
+  const code = document.getElementById('dv-code').value.trim();
+  AUTH.busy = true; AUTH.err = ''; AUTH.msg = ''; paintAuth();
+  try {
+    await call('POST', 'auth/verify-device', null, { challenge: AUTH.challenge, code });
+  } catch (e) {
+    AUTH.busy = false; AUTH.err = e.message;
+    if (/Vuelve a entrar/.test(e.message)) { AUTH.step = 'id'; AUTH.challenge = ''; } // the challenge is over: start again
+    paintAuth();
+    return;
+  }
+  AUTH.busy = false; AUTH.step = 'id'; AUTH.challenge = '';
   S.view = 'orders';
   boot();
 }
@@ -893,7 +994,7 @@ async function recover() {
   AUTH.busy = false; paintAuth();
 }
 async function resetPwd() {
-  const password = document.getElementById('rs-pass').value, confirmPassword = document.getElementById('rs-conf').value;
+  const password = secretVal(document.getElementById('rs-pass')), confirmPassword = secretVal(document.getElementById('rs-conf'));
   AUTH.busy = true; AUTH.err = ''; AUTH.msg = ''; paintAuth();
   try {
     const r = await call('POST', 'auth/reset', null, { token: AUTH.token, password, confirmPassword });
@@ -905,6 +1006,29 @@ async function resetPwd() {
 async function logout() {
   try { await call('POST', 'auth/logout', null, {}); } catch (e) { /* the session is gone either way */ }
   showLogin('Cerraste sesión.');
+}
+
+// Refresh button (top bar, every view): reloads the server data of the current screen without reloading the page.
+// Open forms and drawers keep what was typed; unsaved Tienda changes would be overwritten, so those block it.
+async function refreshData() {
+  if (S.refreshing || !S.authed) return;
+  if (S.storeDirty) { toast('Guarda o descarta los cambios de Tienda antes de actualizar.'); return; }
+  S.refreshing = true; renderChrome();
+  try {
+    const r = await call('GET', 'bootstrap', { store: S.store || '' });
+    applyBoot(r.data);
+    if (S.view === 'users') await loadUsers();
+    else if (S.view === 'categories') await loadCats();
+    pollDevices();
+    S.refreshing = false;
+    render(true);
+    if (document.querySelector('.drawer')) renderDrawer();
+    toast('Datos actualizados');
+  } catch (e) {
+    S.refreshing = false; renderChrome();
+    if (e.status === 401) { showLogin('Tu sesión terminó. Entra de nuevo.'); return; }
+    toast(esc(e.message));
+  }
 }
 
 // Orders arrive while the screen is open: poll the board, announce new orders.
@@ -1028,16 +1152,19 @@ const NAV = [['orders', 'Pedidos', 'orders'], ['catalog', 'Catálogo', 'box'], [
 const navVisible = n => !n[3] || (S.me && S.me.role === 'admin');
 // Phone tab bar keeps 5 slots: Ventas and Tienda move into "Más"
 const TABS = [['orders', 'Pedidos', 'orders'], ['catalog', 'Catálogo', 'box'], ['avail', 'Recorrido', 'checklist'], ['promos', 'Promos', 'tag'], ['more', 'Más', 'more']];
+// Badge on a tab: new orders on Pedidos, device approvals waiting on Usuarios and (phone) on Más.
+const navBadge = v => v === 'orders' ? newCount() : v === 'users' ? PENDING.length : v === 'more' ? PENDING.length : 0;
 function renderChrome() {
   const nc = newCount();
   document.getElementById('side').innerHTML = `<div class="side__logo"><img src="/assets/logo.svg" alt="D' Todo Listo"></div>` +
-    NAV.filter(navVisible).map(n => `<button class="nav${S.view === n[0] ? ' is-active' : ''}" type="button" data-act="view" data-v="${n[0]}" title="${n[1]}"${S.view === n[0] ? ' aria-current="page"' : ''}>${ic(n[2])}<span>${n[1]}</span>${n[0] === 'orders' && nc ? `<b class="nav__badge">${nc}</b>` : ''}</button>`).join('') +
+    NAV.filter(navVisible).map(n => `<button class="nav${S.view === n[0] ? ' is-active' : ''}" type="button" data-act="view" data-v="${n[0]}" title="${n[1]}"${S.view === n[0] ? ' aria-current="page"' : ''}>${ic(n[2])}<span>${n[1]}</span>${navBadge(n[0]) ? `<b class="nav__badge">${navBadge(n[0])}</b>` : ''}</button>`).join('') +
     ``;
-  document.getElementById('tabbar').innerHTML = `<div class="tabbar__in">` + TABS.map(n => { const on = n[0] === 'more' ? ['sales', 'store', 'categories', 'users'].includes(S.view) : S.view === n[0]; return `<button class="tab${on ? ' is-active' : ''}" type="button" data-act="${n[0] === 'more' ? 'more' : 'view'}" data-v="${n[0]}"${on ? ' aria-current="page"' : ''}>${ic(n[2], on ? 2.4 : 2)}${n[1]}${n[0] === 'orders' && nc ? `<b class="tab__badge">${nc}</b>` : ''}</button>`; }).join('') + `</div>`;
+  document.getElementById('tabbar').innerHTML = `<div class="tabbar__in">` + TABS.map(n => { const on = n[0] === 'more' ? ['sales', 'store', 'categories', 'users'].includes(S.view) : S.view === n[0]; return `<button class="tab${on ? ' is-active' : ''}" type="button" data-act="${n[0] === 'more' ? 'more' : 'view'}" data-v="${n[0]}"${on ? ' aria-current="page"' : ''}>${ic(n[2], on ? 2.4 : 2)}${n[1]}${navBadge(n[0]) ? `<b class="tab__badge">${navBadge(n[0])}</b>` : ''}</button>`; }).join('') + `</div>`;
   document.getElementById('topbar').innerHTML = `<div class="topbar__in">
     <img class="topbar__logo" src="/assets/logo.svg" alt="D' Todo Listo">
     <label class="store-sel"><span class="sr">Tienda</span><select id="store-sel" data-act="store">${STORES.map(s => `<option value="${s.id}"${s.id === S.store ? ' selected' : ''}>${esc(s.short)}</option>`).join('')}</select>${ic('down', 2.6)}</label>
     <button class="live${S.live ? '' : ' is-paused'}" type="button" data-act="live" aria-pressed="${!S.live}"><span class="live__dot"></span><span class="live__txt-long">${S.live ? 'Recibiendo pedidos' : 'Pedidos en pausa'}</span><span class="live__txt-short">${S.live ? 'Abierta' : 'Pausa'}</span></button>
+    <button class="icon-btn${S.refreshing ? ' is-spinning' : ''}" type="button" data-act="refresh" title="Actualizar los datos" aria-label="Actualizar los datos"${S.refreshing ? ' disabled' : ''}>${ic('refresh', 2.2)}</button>
     <span class="spacer"></span>
     <div class="user"><span class="avatar">${esc(initialsOf(S.me))}</span><span>${esc(firstNameOf(S.me))}<small>${S.me && S.me.role === 'admin' ? 'Administración' : 'Gerente de tienda'}</small></span><button class="link" type="button" data-act="logout">Salir</button></div>
   </div>`;
@@ -1045,7 +1172,7 @@ function renderChrome() {
 }
 function moreSheet() {
   sheet(`<div class="sheet__head"><div><h2>Más</h2></div><button class="icon-btn" type="button" data-act="sclose" aria-label="Cerrar">${ic('close', 2.6)}</button></div>
-    <div class="more-list">${[['sales', 'Ventas', 'chart'], ['store', 'Tienda', 'store'], ['categories', 'Categorías', 'sliders', true], ['users', 'Usuarios', 'user', true]].filter(navVisible).map(n => `<button type="button" class="${S.view === n[0] ? 'is-active' : ''}" data-act="view" data-v="${n[0]}">${ic(n[2])}${n[1]}</button>`).join('')}
+    <div class="more-list">${[['sales', 'Ventas', 'chart'], ['store', 'Tienda', 'store'], ['categories', 'Categorías', 'sliders', true], ['users', 'Usuarios', 'user', true]].filter(navVisible).map(n => `<button type="button" class="${S.view === n[0] ? 'is-active' : ''}" data-act="view" data-v="${n[0]}">${ic(n[2])}${n[1]}${n[0] === 'users' && PENDING.length ? ` <b class="chip chip--line">${PENDING.length}</b>` : ''}</button>`).join('')}
     </div>`, 'Más opciones');
 }
 const CLOSED_TXT = { all: 'Hoy la tienda está cerrada', delivery: 'Hoy no hay entregas', pickup: 'Hoy no se puede recoger en tienda' };
@@ -1816,6 +1943,8 @@ function vCategories() {
 }
 /* ================= Usuarios (admin): staff who sign in to the CMS, drivers, and their stores ================= */
 const ROLE_LABEL = { admin: 'Administración', store_manager: 'Gerente de tienda', driver: 'Repartidor' };
+// Device approvals waiting for an admin: a non-admin signed in from a device that is not trusted yet; the admin reads them the code.
+let PENDING = [];
 async function loadUsers() { const r = await call('GET', 'users'); USERS = r.data.users; USER_STORES = r.data.stores; }
 async function userPost(path, body) {
   const r = await call('POST', path, null, Object.assign({ store: S.store }, body));
@@ -1823,27 +1952,74 @@ async function userPost(path, body) {
   USERS = r.data.usersAdmin; USER_STORES = r.data.storesAdmin; userDraft = null;
   return r;
 }
+// Keeps what was typed in the user form, so changing the role (which changes the fields) does not lose it.
+function captureUserForm() {
+  if (!userDraft) return;
+  const g = id => { const el = document.getElementById(id); return el ? el.value : undefined; };
+  const set = (k, v) => { if (v !== undefined) userDraft[k] = v; };
+  set('first', g('us-first')); set('last', g('us-last')); set('email', g('us-email')); set('username', g('us-username')); set('phone', g('us-phone')); set('role', g('us-role'));
+  const a = document.getElementById('us-active'); if (a) userDraft.active = a.checked;
+  const st = [...document.querySelectorAll('[data-us-store]')]; if (st.length) userDraft.stores = st.filter(c => c.checked).map(c => c.dataset.usStore);
+}
+// The PIN is generated by the server and shown only here, once. The scrim does not close it: Escape or the button do.
+function pinSheet(g, title) {
+  sheet(`<div class="sheet__head"><div><h2>${esc(title)}</h2><p>Díselo a ${esc(g.name)}. Solo se muestra ahora: no se puede volver a ver.</p></div></div>
+    <div class="pin-box"><div><small>Usuario</small><b>${esc(g.username)}</b></div><div><small>PIN</small><b class="code-big">${esc(g.pin)}</b></div></div>
+    <p class="muted">La primera vez que entre desde un dispositivo, un administrador le dará un código que aparece aquí, en Usuarios.</p>
+    <div class="row"><button class="btn btn--primary" type="button" data-act="sclose">Listo, ya lo anoté</button></div>`, 'PIN generado');
+  const sc = document.querySelector('.sheet-scrim'); if (sc) sc.removeAttribute('data-act');
+}
+function devCard() {
+  if (!PENDING.length) return '';
+  return `<div class="card dev-card"><h2>Dispositivos nuevos por aprobar<small>Lee el código a la persona. Vale 10 minutos. Si no esperas esa entrada, recházala.</small></h2>
+    ${PENDING.map(p => `<div class="dev-row"><div><b>${esc(p.name)}</b> <span class="muted">@${esc(p.username)}</span><small>${esc(p.device)} · ${esc(p.ip)} · ${esc(p.createdAt.slice(11))}</small></div><b class="code-big" aria-label="Código">${esc(p.code)}</b><button class="btn btn--ghost" type="button" data-act="devreject" data-id="${p.id}">Rechazar</button></div>`).join('')}</div>`;
+}
+function paintPending() { const c = document.getElementById('dev-card'); if (c) c.innerHTML = devCard(); renderChrome(); }
+// Admins only: ask for open approvals; badge on Usuarios and a toast with the code when a new one arrives.
+async function pollDevices() {
+  if (!S.authed || !S.me || S.me.role !== 'admin') return;
+  try {
+    const r = await call('GET', 'devices/pending');
+    const seen = new Set(PENDING.map(p => p.id));
+    PENDING = r.pending;
+    paintPending();
+    const fresh = PENDING.find(p => !seen.has(p.id));
+    if (fresh) toast(`${esc(fresh.name)} quiere entrar desde un dispositivo nuevo. Código: <b>${esc(fresh.code)}</b>`, { hot: true });
+  } catch (e) { /* the next poll retries */ }
+}
 function vUsers() {
   if (!S.me || S.me.role !== 'admin') return `<div class="col__empty">Solo un administrador puede gestionar usuarios.</div>`;
   const d = userDraft, cur = d && d.id ? USERS.find(u => u.id === d.id) : null, me = cur && String(S.me.id) === cur.id;
-  const sel = cur ? cur.storeIds : USER_STORES.filter(x => x.active).map(x => x.id);
-  const form = d ? `<div class="card cat-form"><h2>${cur ? 'Editar usuario' : 'Nuevo usuario'}${cur ? `<small>${esc(cur.email)}${cur.lastLogin ? ' · último acceso ' + cur.lastLogin : ' · nunca ha entrado'}</small>` : ''}</h2>
+  const val = (k, def) => d && d[k] !== undefined ? d[k] : def;
+  const role = val('role', cur ? cur.role : 'store_manager'), adm = role === 'admin';
+  const sel = val('stores', cur ? cur.storeIds : USER_STORES.filter(x => x.active).map(x => x.id));
+  const toAdmin = !!cur && cur.role !== 'admin' && adm, toOther = !!cur && cur.role === 'admin' && !adm;
+  const who = u => u.role === 'admin' ? u.email : (u.username ? '@' + u.username : 'Sin usuario: edítalo');
+  const loginBlock = adm
+    ? `<label class="field"><span class="label">Correo (para entrar)</span><input id="us-email" type="email" value="${esc(val('email', cur ? cur.email : ''))}" maxlength="255" autocomplete="off"></label>
+      <label class="field"><span class="label">${cur && !toAdmin ? 'Nueva contraseña' : 'Contraseña'} <span class="muted">${cur && !toAdmin ? '(vacío = no cambia)' : '(mínimo 8 caracteres)'}</span></span>${secretInput('us-pass', 'minlength="8"', false)}</label>`
+    : `<label class="field"><span class="label">Usuario (para entrar)</span><input id="us-username" value="${esc(val('username', cur ? cur.username : ''))}" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ej. maria.chen"><span class="field__hint">De 3 a 30: letras sin acento, números, punto, guion o guion bajo.</span></label>
+      <label class="field"><span class="label">Correo <span class="muted">(opcional, no sirve para entrar)</span></span><input id="us-email" type="email" value="${esc(val('email', cur ? cur.email : ''))}" maxlength="255" autocomplete="off"></label>
+      <div class="field"><span class="label">PIN</span>${cur && !toOther
+        ? `<button class="btn btn--ghost" type="button" data-act="userpin" data-id="${cur.id}">Generar PIN nuevo</button><span class="field__hint">El PIN actual no se puede ver. Uno nuevo cierra sus sesiones y le pide aprobar de nuevo sus dispositivos.</span>`
+        : `<span class="field__hint">${toOther ? 'Al guardar se genera un PIN de 6 números; la contraseña de administrador deja de servir.' : 'Al crear el usuario se genera un PIN de 6 números y se muestra una sola vez.'}</span>`}</div>`;
+  const form = d ? `<div class="card cat-form"><h2>${cur ? 'Editar usuario' : 'Nuevo usuario'}${cur ? `<small>${esc(who(cur))}${cur.lastLogin ? ' · último acceso ' + cur.lastLogin : ' · nunca ha entrado'}</small>` : ''}</h2>
     <div class="fields">
-      <label class="field"><span class="label">Nombre</span><input id="us-first" value="${esc(cur ? cur.firstName : '')}" maxlength="100" required autocomplete="off"></label>
-      <label class="field"><span class="label">Apellido <span class="muted">(opcional)</span></span><input id="us-last" value="${esc(cur ? cur.lastName : '')}" maxlength="100" autocomplete="off"></label>
-      <label class="field"><span class="label">Correo (para entrar)</span><input id="us-email" type="email" value="${esc(cur ? cur.email : '')}" maxlength="255" autocomplete="off"></label>
-      <label class="field"><span class="label">Teléfono <span class="muted">(opcional)</span></span><input id="us-phone" value="${esc(cur ? cur.phone : '')}" maxlength="20" autocomplete="off"></label>
-      <label class="field"><span class="label">Rol</span><select id="us-role"${me ? ' disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}"${(cur ? cur.role : 'store_manager') === r ? ' selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select><span class="field__hint">Administración y gerentes entran a la gestión; los repartidores aparecen al asignar pedidos.</span></label>
-      <label class="field"><span class="label">${cur ? 'Nueva contraseña' : 'Contraseña'} <span class="muted">${cur ? '(vacío = no cambia)' : '(mínimo 8 caracteres)'}</span></span><input id="us-pass" type="password" minlength="8" autocomplete="new-password"></label>
+      <label class="field"><span class="label">Nombre</span><input id="us-first" value="${esc(val('first', cur ? cur.firstName : ''))}" maxlength="100" required autocomplete="off"></label>
+      <label class="field"><span class="label">Apellido <span class="muted">(opcional)</span></span><input id="us-last" value="${esc(val('last', cur ? cur.lastName : ''))}" maxlength="100" autocomplete="off"></label>
+      <label class="field"><span class="label">Rol</span><select id="us-role" data-act="usrole"${me ? ' disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}"${role === r ? ' selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select><span class="field__hint">Administración entra con correo y contraseña. Gerentes y repartidores entran con usuario y PIN. Los repartidores aparecen al asignar pedidos.</span></label>
+      ${loginBlock}
+      <label class="field"><span class="label">Teléfono <span class="muted">(opcional)</span></span><input id="us-phone" value="${esc(val('phone', cur ? cur.phone : ''))}" maxlength="20" autocomplete="off"></label>
       <div class="field full"><span class="label">Tiendas</span><div style="display:flex;flex-wrap:wrap;gap:6px 18px">${USER_STORES.map(x => `<label class="check"><input type="checkbox" data-us-store="${x.id}"${sel.includes(x.id) ? ' checked' : ''}> ${esc(x.name)}${x.active ? '' : ' (inactiva)'}</label>`).join('')}</div></div>
-      <label class="field"><span class="label">Activo</span><label class="check"><input id="us-active" type="checkbox"${!cur || cur.isActive ? ' checked' : ''}${me ? ' disabled' : ''}> Puede entrar</label></label>
+      <label class="field"><span class="label">Activo</span><label class="check"><input id="us-active" type="checkbox"${val('active', !cur || cur.isActive) ? ' checked' : ''}${me ? ' disabled' : ''}> Puede entrar</label></label>
     </div>
-    <p class="muted">Un cambio de contraseña, de rol o desactivar al usuario cierra sus sesiones abiertas. Los usuarios no se borran: se desactivan.</p>
+    <p class="muted">Un cambio de contraseña, PIN, usuario, rol o desactivar al usuario cierra sus sesiones abiertas y le pide aprobar de nuevo sus dispositivos. Los usuarios no se borran: se desactivan.</p>
     <div class="row"><button class="btn btn--ghost" type="button" data-act="usercancel">Cancelar</button><button class="btn btn--primary" type="button" data-act="usersave">${cur ? 'Guardar Cambios' : 'Crear Usuario'}</button></div></div>` : '';
   const storeTxt = u => u.storeIds.length && u.storeIds.length === USER_STORES.filter(x => x.active).length ? 'Todas' : u.storeIds.map(i => (USER_STORES.find(x => x.id === i) || {}).name).filter(Boolean).join(', ') || '—';
-  const rows = USERS.map(u => `<tr class="${u.isActive ? '' : 'is-off'}" data-act="useredit" data-id="${u.id}"><td class="c-prod"><div class="prod"><span class="avatar">${esc((u.firstName || u.email).charAt(0).toUpperCase())}</span><span><b>${esc((u.firstName + ' ' + u.lastName).trim())}</b><small>${esc(u.email)}</small></span></div></td>
+  const rows = USERS.map(u => `<tr class="${u.isActive ? '' : 'is-off'}" data-act="useredit" data-id="${u.id}"><td class="c-prod"><div class="prod"><span class="avatar">${esc((u.firstName || u.username || u.email || '?').charAt(0).toUpperCase())}</span><span><b>${esc((u.firstName + ' ' + u.lastName).trim())}</b><small>${esc(who(u))}</small></span></div></td>
     <td><span class="chip chip--line">${ROLE_LABEL[u.role] || esc(u.role)}</span></td><td>${esc(storeTxt(u))}</td><td class="muted">${u.lastLogin || 'Nunca'}</td><td>${u.isActive ? '<span class="avail-ok">Activo</span>' : '<span class="chip chip--off">Inactivo</span>'}</td></tr>`).join('') || '<tr><td colspan="5" style="padding:32px;text-align:center" class="muted">Todavía no hay usuarios.</td></tr>';
   return `<div class="head"><div><h1>Usuarios</h1><p>Quién puede entrar a la gestión, con qué rol y a qué tiendas.</p></div><button class="btn btn--primary" type="button" data-act="usernew">Nuevo usuario</button></div>
+    <div id="dev-card">${devCard()}</div>
     ${form}
     <div class="tbl-wrap" style="margin-top:16px"><table class="tbl"><thead><tr><th>Usuario</th><th>Rol</th><th>Tiendas</th><th>Último acceso</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table><div class="tbl-foot"><span>${USERS.length} usuarios</span><span>Toca un usuario para editarlo</span></div></div>`;
 }
@@ -1867,6 +2043,7 @@ function render(keepScroll) {
   document.body.classList.toggle('fill-view', S.view === 'catalog'); // catalog: header and footer stay put, only the table rows scroll
   setTopbarH();
   document.getElementById('view').innerHTML = VIEWS[S.view]();
+  if (S.view === 'users') maskFallback(document.getElementById('us-pass'));
   setFillMin();
   if (keepScroll && S.view === 'catalog') { const n = document.querySelector('.tbl-scroll'); if (n) n.scrollTop = tsTop; }
   if (S.view === 'sales') bindChart();
@@ -1937,7 +2114,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-stop]')) { e.stopPropagation(); return; }
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act, o = S.sel && ORDERS.find(x => x.id === S.sel);
-  if (['active', 'sell', 'pson', 'pssell', 'greq', 'pmstore', 'pmban', 'banclick', 'bnstore', 'method', 'hclosed', 'subq', 'swq', 'photo', 'catphoto', 'bulkfile', 'pmovr', 'cmpp', 'cmpq', 'optsold', 'optprice'].includes(a)) return; // handled on change/input
+  if (['active', 'sell', 'pson', 'pssell', 'greq', 'pmstore', 'pmban', 'banclick', 'bnstore', 'method', 'hclosed', 'subq', 'swq', 'photo', 'catphoto', 'bulkfile', 'pmovr', 'cmpp', 'cmpq', 'optsold', 'optprice', 'usrole'].includes(a)) return; // handled on change/input
   if (a === 'sclose') { if (e.target === t || t.tagName === 'BUTTON') closeSheet(); return; }
   // These actions work on the open order; with the drawer closed there is none (S.sel is null).
   if (['pick', 'adj', 'subpick', 'subset', 'subclear'].includes(a) && !o) { closeSheet(); toast('Abre el pedido para hacer este cambio.'); return; }
@@ -1958,15 +2135,28 @@ document.addEventListener('click', e => {
     case 'cattoggle': catOpen.has(t.dataset.id) ? catOpen.delete(t.dataset.id) : catOpen.add(t.dataset.id); render(true); break;
     case 'usernew': userDraft = { id: null }; render(true); break;
     case 'useredit': userDraft = { id: t.dataset.id }; render(true); break;
+    case 'authstep': setAuthStep(t.dataset.v); break;
+    case 'devreject': act(async () => { const r = await call('POST', 'devices/' + t.dataset.id + '/reject', null, {}); PENDING = r.pending; paintPending(); toast('Solicitud rechazada'); }); break;
+    case 'userpin': {
+      const u = USERS.find(x => x.id === t.dataset.id); if (!u) break;
+      sheet(`<div class="sheet__head"><div><h2>¿Generar un PIN nuevo?</h2><p>${esc((u.firstName + ' ' + u.lastName).trim())} no podrá entrar con el PIN actual. Se cierran sus sesiones y tendrá que aprobar de nuevo sus dispositivos.</p></div></div>
+        <div class="row"><button class="btn btn--ghost" type="button" data-act="sclose">Cancelar</button><button class="btn btn--primary" type="button" data-act="userpinok" data-id="${u.id}">Generar PIN</button></div>`, 'Generar PIN nuevo');
+      break;
+    }
+    case 'userpinok': closeSheet(); act(async () => { const r = await userPost('users/' + t.dataset.id + '/reset-secret', {}); render(true); if (r.generated) pinSheet(r.generated, 'PIN nuevo'); }); break;
     case 'usercancel': userDraft = null; render(true); break;
     case 'usersave': {
-      const v = id => document.getElementById(id).value;
-      const body = { firstName: v('us-first').trim(), lastName: v('us-last').trim(), email: v('us-email').trim(), phone: v('us-phone').trim(), role: v('us-role'),
-        password: v('us-pass'), isActive: document.getElementById('us-active').checked, storeIds: [...document.querySelectorAll('[data-us-store]:checked')].map(c => c.dataset.usStore) };
-      if (!body.firstName || !body.email) { toast('Escribe nombre y correo'); break; }
+      captureUserForm();
+      const dr = userDraft || {}, v = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+      const role = v('us-role') || dr.role, adm = role === 'admin';
+      const body = { firstName: v('us-first').trim(), lastName: v('us-last').trim(), email: v('us-email').trim(), username: adm ? '' : v('us-username').trim(), phone: v('us-phone').trim(), role,
+        password: adm ? secretVal(document.getElementById('us-pass')) : '', isActive: document.getElementById('us-active').checked, storeIds: [...document.querySelectorAll('[data-us-store]:checked')].map(c => c.dataset.usStore) };
+      if (!body.firstName) { toast('Escribe el nombre'); break; }
+      if (adm && !body.email) { toast('Escribe el correo del administrador'); break; }
+      if (!adm && !body.username) { toast('Escribe el usuario para entrar'); break; }
       if (!body.storeIds.length) { toast('Asigna al menos una tienda'); break; }
       const path = userDraft && userDraft.id ? 'users/' + userDraft.id : 'users';
-      act(async () => { await userPost(path, body); toast('Usuario guardado'); render(true); });
+      act(async () => { const r = await userPost(path, body); toast('Usuario guardado'); render(true); if (r.generated) pinSheet(r.generated, 'PIN generado'); });
       break;
     }
     case 'catnew': catDraft = { id: null, parentId: t.dataset.parent || null }; render(true); break;
@@ -1994,6 +2184,7 @@ document.addEventListener('click', e => {
     }
     case 'more': moreSheet(); break;
     case 'col': S.col = t.dataset.c; render(true); break;
+    case 'refresh': refreshData(); break;
     case 'live': { const next = !S.live; act(async () => { await post('store-settings', { accepting: next }); toast(next ? 'Recibiendo pedidos de nuevo' : 'Pedidos en pausa. Los clientes ven la tienda cerrada.'); render(true); }); break; }
     case 'sort': { const k = t.dataset.k, [ck, cd] = (S.cat.sort || '').split(':'); S.cat.sort = ck !== k ? k + ':asc' : cd === 'asc' ? k + ':desc' : ''; render(true); const n = document.querySelector('.tbl-scroll'); if (n) n.scrollTop = 0; break; }
     case 'open': S.sel = t.dataset.id; S.otab = 'det'; draft = null; S.view = 'orders'; render(true); renderDrawer(); break;
@@ -2156,6 +2347,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target, a = t.dataset.act;
+  if (a === 'usrole') { captureUserForm(); userDraft.role = t.value; render(true); return; }
   if (a === 'store') { S.sel = null; draft = null; document.getElementById('drawer').innerHTML = ''; S.store = t.value; boot(); return; }
   if (a === 'active') { const p = PBY(t.dataset.id), on = t.checked; act(async () => { await post('store-products', { sku: p.id, sold: on }); render(true); toast(`${esc(p.name)} ${on ? 'ahora existe' : 'ya no existe'} en ${esc(store().short)}`); }); return;
   }
@@ -2226,6 +2418,7 @@ function showSaveBar() { if (!S.storeDirty) { S.storeDirty = true; render(true);
 document.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.id === 'login-form') { login(); return; }
+  if (e.target.id === 'device-form') { verifyDevice(); return; }
   if (e.target.id === 'recover-form') { recover(); return; }
   if (e.target.id === 'reset-form') { resetPwd(); return; }
   if (e.target.id === 'cc-form') { catCopyApply(); return; }
@@ -2237,6 +2430,7 @@ document.addEventListener('dragleave', e => { const d = e.target.closest('.drop'
 document.addEventListener('drop', e => { const d = e.target.closest('.drop'); if (!d) return; e.preventDefault(); d.classList.remove('is-over'); const f = e.dataTransfer.files[0]; if (!f) return; if (d.id === 'drop') sheet(bulkSheet('preview').replace('catalogo-octubre.csv', esc(f.name)), 'Revisar importación'); else toast('Subir fotos: Próximamente.'); });
 
 setInterval(pollOrders, 8000);
+setInterval(pollDevices, 6000);
 // Opened from the e-mailed link: ?mode=reset&token=… (no session needed); mode=recover shows the recovery form.
 const qp = new URLSearchParams(location.search);
 if (qp.get('mode') === 'reset' || qp.get('mode') === 'recover') {

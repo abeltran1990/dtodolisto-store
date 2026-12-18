@@ -76,6 +76,7 @@ $routes = [
 		'limits' => [
 			'POST::apikey/token',
 			'POST::api/cms/auth/login',
+			'POST::api/cms/auth/verify-device',
 		],
 		'routes' => [
 
@@ -112,6 +113,7 @@ $routes = [
 
 				// Store staff CMS sign-in: public, like Piensaenarroz (login, logout, recover, reset).
 				'POST::api/cms/auth/login'									=> 'controllers/cms-auth.php::CmsAuthController->login()',
+					'POST::api/cms/auth/verify-device'							=> 'controllers/cms-auth.php::CmsAuthController->verifyDevice()',
 				'POST::api/cms/auth/logout'									=> 'controllers/cms-auth.php::CmsAuthController->logout()',
 				'POST::api/cms/auth/recover'								=> 'controllers/cms-auth.php::CmsAuthController->recover()',
 				'POST::api/cms/auth/reset'									=> 'controllers/cms-auth.php::CmsAuthController->reset()',
@@ -190,6 +192,9 @@ $routes = [
 				'GET::api/cms/users'									=> 'controllers/cms-users.php::CmsUsersController->listAll()',
 				'POST::api/cms/users'								=> 'controllers/cms-users.php::CmsUsersController->create()',
 				'POST::api/cms/users/:id'							=> 'controllers/cms-users.php::CmsUsersController->update(:id)',
+				'POST::api/cms/users/:id/reset-secret'				=> 'controllers/cms-users.php::CmsUsersController->resetSecret(:id)',
+				'GET::api/cms/devices/pending'						=> 'controllers/cms-devices.php::CmsDevicesController->pending()',
+				'POST::api/cms/devices/:id/reject'					=> 'controllers/cms-devices.php::CmsDevicesController->reject(:id)',
 				'POST::api/cms/promotions'									=> 'controllers/cms-promos.php::CmsPromoController->promoSave()',
 				'POST::api/cms/promotions/copy'								=> 'controllers/cms-promos.php::CmsPromoController->promoCopy()',
 				'POST::api/cms/promotions/add-stores'						=> 'controllers/cms-promos.php::CmsPromoController->promoAddStores()',
